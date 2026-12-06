@@ -7,6 +7,7 @@ of what Deskhand can do to the laptop. There is deliberately no shell action.
 from __future__ import annotations
 
 import asyncio
+import logging
 import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ from .config import Settings
 from .messages import File, Outgoing, Photo, Text
 from .paths import PathNotAllowed, resolve_allowed
 from .system import System
+
+logger = logging.getLogger(__name__)
 
 Tier = Literal["safe", "confirm"]
 MAX_LISTED = 50
@@ -303,6 +306,30 @@ def build_registry(
     )
 
     return reg
+
+
+def describe(outputs: list[Outgoing]) -> str:
+    """A short text version of an action's output, for the log and the model."""
+    parts = []
+    for item in outputs:
+        if isinstance(item, Text):
+            parts.append(item.body)
+        elif isinstance(item, Photo):
+            parts.append("Sent a screenshot to the owner." + (f" {item.caption}" if item.caption else ""))
+        elif isinstance(item, File):
+            parts.append(f"Sent the file {item.path.name} to the owner.")
+    return " ".join(parts) or "done"
+
+
+async def execute(spec: ActionSpec, args: dict, log, confirmed: bool = False) -> list[Outgoing]:
+    """Run an action, turning any crash into a message, and log the outcome."""
+    try:
+        outputs = await spec.run(args)
+    except Exception as exc:  # an action failing must never take the bot down
+        logger.exception("Action %s failed", spec.name)
+        outputs = [Text(f"⚠️ {spec.name} failed: {str(exc)[:200] or type(exc).__name__}")]
+    log.record(spec.name, args, spec.tier, confirmed, describe(outputs)[:500])
+    return outputs
 
 
 def load_scripts(path: Path) -> dict[str, list[str]]:
