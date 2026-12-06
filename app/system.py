@@ -5,10 +5,13 @@ from __future__ import annotations
 import ctypes
 import datetime as dt
 import logging
+import os
 import subprocess
 from typing import Protocol
 
 import psutil
+
+from .apps import process_belongs
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +31,10 @@ class System(Protocol):
     def mute(self) -> None: ...
     def media(self, key: str) -> None: ...
     def sleep(self) -> None: ...
-    def restart(self, delay_s: int) -> None: ...
-    def shutdown(self, delay_s: int) -> None: ...
-    def cancel_shutdown(self) -> None: ...
-    def close_processes(self, names: list[str]) -> int: ...
+    def restart(self, delay_s: int) -> bool: ...
+    def shutdown(self, delay_s: int) -> bool: ...
+    def cancel_shutdown(self) -> bool: ...
+    def close_app(self, app_id: str, app_name: str, exe_names: list[str]) -> tuple[int, int]: ...
     def run(self, argv: list[str]) -> None: ...
 
 
@@ -129,27 +132,41 @@ class WindowsSystem:
     def sleep(self) -> None:
         self.run(["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"])
 
-    def restart(self, delay_s: int) -> None:
-        self.run(["shutdown", "/r", "/t", str(delay_s)])
+    def restart(self, delay_s: int) -> bool:
+        return self._ok(["shutdown", "/r", "/t", str(delay_s)])
 
-    def shutdown(self, delay_s: int) -> None:
-        self.run(["shutdown", "/s", "/t", str(delay_s)])
+    def shutdown(self, delay_s: int) -> bool:
+        return self._ok(["shutdown", "/s", "/t", str(delay_s)])
 
-    def cancel_shutdown(self) -> None:
-        self.run(["shutdown", "/a"])
+    def cancel_shutdown(self) -> bool:
+        # Exit code 1116 means nothing was scheduled.
+        return self._ok(["shutdown", "/a"])
 
-    def close_processes(self, names: list[str]) -> int:
-        wanted = {n.lower() for n in names}
+    @staticmethod
+    def _ok(argv: list[str]) -> bool:
+        """Run and wait; True when Windows accepted it (exit code 0)."""
+        return subprocess.run(argv, capture_output=True, timeout=15, creationflags=NO_WINDOW).returncode == 0
+
+    def close_app(self, app_id: str, app_name: str, exe_names: list[str]) -> tuple[int, int]:
+        """Ask the app to close (like clicking X), never force-kill.
+
+        Returns (processes that exited, processes still running).
+        """
         procs = [
-            p for p in psutil.process_iter(["name"]) if (p.info.get("name") or "").lower() in wanted
+            p
+            for p in psutil.process_iter(["name", "exe"])
+            if p.pid != os.getpid()
+            and process_belongs(app_id, app_name, exe_names, p.info.get("name") or "", p.info.get("exe") or "")
         ]
+        if not procs:
+            return 0, 0
+        # taskkill without /F sends WM_CLOSE, so apps can show their save prompt.
+        argv = ["taskkill"]
         for p in procs:
-            try:
-                p.terminate()
-            except psutil.Error:
-                pass
-        _, alive = psutil.wait_procs(procs, timeout=5)
-        return len(procs) - len(alive)
+            argv += ["/PID", str(p.pid)]
+        subprocess.run(argv, capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        gone, alive = psutil.wait_procs(procs, timeout=8)
+        return len(gone), len(alive)
 
     def run(self, argv: list[str]) -> None:
         subprocess.Popen(argv, creationflags=NO_WINDOW | DETACHED, close_fds=True)

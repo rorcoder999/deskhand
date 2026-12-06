@@ -1,5 +1,8 @@
-# Extra names for apps, and the process names used by "close <app>".
+# Extra names for apps, and exe names "close <app>" uses for desktop apps.
 # App names on the right must match the Start-menu name exactly.
+# Store apps (Claude, ChatGPT, WhatsApp, Notepad...) need no [processes] entry:
+# they are matched by their install folder, which is safer than exe names
+# (the Claude app and the Claude Code CLI are both claude.exe).
 
 [aliases]
 "vs code" = "Visual Studio Code"
@@ -15,6 +18,3 @@
 [processes]
 "Visual Studio Code" = ["Code.exe"]
 "Google Chrome" = ["chrome.exe"]
-"Claude" = ["claude.exe"]
-"WhatsApp" = ["WhatsApp.exe", "WhatsApp.Root.exe"]
-"Notepad" = ["Notepad.exe"]

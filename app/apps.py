@@ -82,6 +82,28 @@ class AppCatalog:
         return list(self.process_names.get(entry.name, []))
 
 
+def process_belongs(app_id: str, app_name: str, exe_names: list[str], proc_name: str, proc_path: str) -> bool:
+    """Does a running process (name, full exe path) belong to this Start-menu app?
+
+    Store apps are matched by their install folder
+    (WindowsApps\\<Name>_<version>_<arch>__<publisher hash>\\), never by exe name:
+    the Claude app and the Claude Code CLI are both claude.exe.
+    """
+    path = (proc_path or "").lower()
+    name = (proc_name or "").lower()
+    if "!" in app_id:
+        family = app_id.split("!", 1)[0].lower()
+        pkg_name, _, publisher = family.rpartition("_")
+        if not pkg_name or not publisher:
+            return False
+        return f"\\windowsapps\\{pkg_name}_" in path and f"__{publisher}\\" in path
+    if exe_names:
+        return name in {n.lower() for n in exe_names}
+    if app_id.lower().endswith(".exe"):
+        return name == app_id.replace("/", "\\").rsplit("\\", 1)[-1].lower()
+    return name.removesuffix(".exe") == app_name.lower().replace(" ", "")
+
+
 def load_start_apps() -> list[AppEntry]:
     """Every app Windows can launch, as listed by Get-StartApps."""
     try:

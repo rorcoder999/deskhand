@@ -21,6 +21,8 @@ class FakeSystem:
         self.calls: list[tuple] = []
         self.locked = False
         self.closed = 1
+        self.still_open = 0
+        self.power_ok = True
 
     def screenshot(self) -> bytes:
         self.calls.append(("screenshot",))
@@ -48,18 +50,21 @@ class FakeSystem:
     def sleep(self) -> None:
         self.calls.append(("sleep",))
 
-    def restart(self, delay_s: int) -> None:
+    def restart(self, delay_s: int) -> bool:
         self.calls.append(("restart", delay_s))
+        return self.power_ok
 
-    def shutdown(self, delay_s: int) -> None:
+    def shutdown(self, delay_s: int) -> bool:
         self.calls.append(("shutdown", delay_s))
+        return self.power_ok
 
-    def cancel_shutdown(self) -> None:
+    def cancel_shutdown(self) -> bool:
         self.calls.append(("cancel_shutdown",))
+        return self.power_ok
 
-    def close_processes(self, names: list[str]) -> int:
-        self.calls.append(("close", names))
-        return self.closed
+    def close_app(self, app_id: str, app_name: str, exe_names: list[str]) -> tuple[int, int]:
+        self.calls.append(("close", app_id, exe_names))
+        return self.closed, self.still_open
 
     def run(self, argv: list[str]) -> None:
         self.calls.append(("run", argv))
@@ -101,4 +106,5 @@ def scripts() -> dict[str, list[str]]:
 
 @pytest.fixture
 def reg(settings, catalog, fake_system, scripts):
-    return build_registry(settings, catalog, fake_system, scripts)
+    # Tests' temp folder lives inside the project, which is denied by default.
+    return build_registry(settings, catalog, fake_system, scripts, denied=())

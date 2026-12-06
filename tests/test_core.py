@@ -4,10 +4,10 @@ import pytest
 
 from app.actionlog import ActionLog
 from app.approvals import PendingStore
-from app.core import HELP_TEXT, Core
+from app.core import EXPIRED_TEXT, HELP_TEXT, MAIN_BUTTONS, Core
 from app.llm import backends_from
 from app.local_model import LocalModelError
-from app.messages import Choice, Confirm, Incoming, Text
+from app.messages import Choice, Confirm, Incoming, Keyboard, Text
 
 
 class AiSpy:
@@ -93,7 +93,7 @@ async def test_ask_without_text(core, ai_spy):
 
 async def test_start_offers_backend_choice(core):
     out = await core.handle(msg("/start"))
-    assert out[0] == Text(HELP_TEXT)
+    assert out[0] == Keyboard(HELP_TEXT, MAIN_BUTTONS)
     assert isinstance(out[1], Choice) and out[1].options == [("🖥 Local", "backend:local"), ("☁️ API", "backend:api")]
 
 
@@ -151,7 +151,8 @@ async def test_confirm_runs_once_and_logs(core, log_path, fake_system):
     rid = (await core.handle(msg("sleep")))[0].request_id
     await core.confirm(rid, 42, approve=True)
     assert fake_system.calls == [("sleep",)]
-    assert await core.confirm(rid, 42, approve=True) == [Text("That request already ran or expired.")]
+    assert await core.confirm(rid, 42, approve=True) == [Text(EXPIRED_TEXT)]
+    assert EXPIRED_TEXT == "That request already ran or expired."
     assert fake_system.calls == [("sleep",)]
     assert json.loads(log_path.read_text(encoding="utf-8").splitlines()[-1])["confirmed"] is True
 
@@ -169,3 +170,26 @@ async def test_action_crash_becomes_message(core, fake_system):
     fake_system.mute = boom
     out = await core.handle(msg("mute"))
     assert out == [Text("⚠️ mute failed: no audio device")]
+
+
+async def test_close_pronoun_goes_to_ai(core, ai_spy, fake_system):
+    await core.handle(msg("close it"))
+    assert ai_spy.calls[0]["text"] == "close it" and fake_system.calls == []
+
+
+async def test_open_sentence_goes_to_ai(core, ai_spy, fake_system):
+    await core.handle(msg("open chatgpt in my laptop"))
+    assert ai_spy.calls[0]["text"] == "open chatgpt in my laptop" and fake_system.calls == []
+
+
+async def test_open_known_app_stays_quick(core, ai_spy):
+    assert await core.handle(msg("open claude")) == [Text("Opening Claude.")]
+    assert ai_spy.calls == []
+
+
+def test_every_main_button_is_understood(core):
+    from app.commands import parse_quick
+
+    for row in MAIN_BUTTONS:
+        for label in row:
+            assert label.startswith("/") or parse_quick(label) is not None, label

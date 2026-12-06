@@ -27,6 +27,16 @@ def test_path_escape_refused(tmp_path, raw):
         resolve_allowed(target, (tmp_path,))
 
 
+def test_denied_folder_inside_allowed(tmp_path):
+    bot = tmp_path / "deskhand"
+    bot.mkdir()
+    (bot / ".env").write_text("secret")
+    with pytest.raises(PathNotAllowed):
+        resolve_allowed(str(bot / ".env"), (tmp_path,), denied=(bot,))
+    with pytest.raises(PathNotAllowed):
+        resolve_allowed(str(bot), (tmp_path,), denied=(bot,))
+
+
 def test_relative_escape_refused(tmp_path):
     root = tmp_path / "Documents"
     root.mkdir()

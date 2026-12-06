@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Literal
 
 from .apps import AppCatalog
-from .config import Settings
+from .config import BASE_DIR, Settings
 from .messages import File, Outgoing, Photo, Text
 from .paths import PathNotAllowed, resolve_allowed
 from .system import System
@@ -26,6 +26,7 @@ Tier = Literal["safe", "confirm"]
 MAX_LISTED = 50
 MAX_SEND_BYTES = 50 * 1024 * 1024
 POWER_DELAY_S = 30
+REFUSED = "⚠️ Windows refused — a shutdown or restart may already be pending. Send \"cancel\" first."
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,8 @@ class ActionSpec:
     parameters: dict
     run: Callable[[dict], Awaitable[list[Outgoing]]]
     summarize: Callable[[dict], str]
+    # As a quick command, may this run as-is? False sends the message to the AI.
+    quick_ok: Callable[[dict], bool] = lambda args: True
 
 
 class ActionRegistry:
@@ -78,12 +81,21 @@ def build_registry(
     catalog: AppCatalog,
     system: System,
     scripts: dict[str, list[str]],
+    denied: tuple[Path, ...] = (BASE_DIR,),
 ) -> ActionRegistry:
     reg = ActionRegistry()
     allowed = settings.allowed_folders
+    # `denied` defaults to the bot's own folder: its .env holds the token and API key.
 
-    def add(name, tier, description, parameters, run, summarize=None):
-        reg.add(ActionSpec(name, tier, description, parameters, run, summarize or (lambda a: name)))
+    def add(name, tier, description, parameters, run, summarize=None, quick_ok=None):
+        reg.add(
+            ActionSpec(
+                name, tier, description, parameters, run, summarize or (lambda a: name), quick_ok or (lambda a: True)
+            )
+        )
+
+    def names_an_app(args: dict) -> bool:
+        return catalog.match(_str_arg(args, "name")).entry is not None
 
     # --- safe: run immediately ------------------------------------------------
 
@@ -103,6 +115,7 @@ def build_registry(
         "Open an app on the laptop by its name, e.g. Claude, Chrome, VS Code, WhatsApp.",
         _params({"name": {"type": "string", "description": "App name"}}, ["name"]),
         open_app,
+        quick_ok=names_an_app,
     )
 
     async def screenshot(args: dict) -> list[Outgoing]:
@@ -173,7 +186,7 @@ def build_registry(
     async def list_files(args: dict) -> list[Outgoing]:
         raw = _str_arg(args, "folder") or str(allowed[0] if allowed else "")
         try:
-            folder = resolve_allowed(raw, allowed)
+            folder = resolve_allowed(raw, allowed, denied)
         except PathNotAllowed:
             return [Text("That folder isn't allowed.")]
         if not folder.is_dir():
@@ -192,7 +205,8 @@ def build_registry(
     )
 
     async def cancel_shutdown(args: dict) -> list[Outgoing]:
-        await asyncio.to_thread(system.cancel_shutdown)
+        if not await asyncio.to_thread(system.cancel_shutdown):
+            return [Text("There was no shutdown or restart to cancel.")]
         return [Text("Shutdown / restart cancelled.")]
 
     add("cancel_shutdown", "safe", "Cancel a pending shutdown or restart.", _params(), cancel_shutdown)
@@ -207,13 +221,14 @@ def build_registry(
         entry = catalog.match(_str_arg(args, "name")).entry
         if entry is None:
             return [Text(f'I couldn\'t find an app called "{_str_arg(args, "name")}".')]
-        names = catalog.processes_for(entry)
-        if not names:
-            return [Text(f"I don't know {entry.name}'s process name yet. Add it to apps.toml.")]
-        closed = await asyncio.to_thread(system.close_processes, names)
+        closed, still = await asyncio.to_thread(
+            system.close_app, entry.app_id, entry.name, catalog.processes_for(entry)
+        )
+        if still:
+            return [Text(f"Asked {entry.name} to close, but it's still running — it may be waiting for you to save.")]
         if closed == 0:
             return [Text(f"{entry.name} isn't running.")]
-        return [Text(f"Closed {entry.name} ({closed} process{'es' if closed != 1 else ''}).")]
+        return [Text(f"Closed {entry.name}.")]
 
     add(
         "close_app",
@@ -222,10 +237,11 @@ def build_registry(
         _params({"name": {"type": "string"}}, ["name"]),
         close_app,
         lambda a: f"Close {app_label(a)}",
+        quick_ok=names_an_app,
     )
 
     def file_target(args: dict):
-        return resolve_allowed(_str_arg(args, "path"), allowed)
+        return resolve_allowed(_str_arg(args, "path"), allowed, denied)
 
     def send_summary(args: dict) -> str:
         try:
@@ -261,7 +277,8 @@ def build_registry(
     add("sleep", "confirm", "Put the laptop to sleep.", _params(), sleep, lambda a: "Put the laptop to sleep")
 
     async def restart(args: dict) -> list[Outgoing]:
-        await asyncio.to_thread(system.restart, POWER_DELAY_S)
+        if not await asyncio.to_thread(system.restart, POWER_DELAY_S):
+            return [Text(REFUSED)]
         return [Text(f"🔄 Restarting in {POWER_DELAY_S} s. Send \"cancel\" to stop it.")]
 
     add(
@@ -274,7 +291,8 @@ def build_registry(
     )
 
     async def shutdown(args: dict) -> list[Outgoing]:
-        await asyncio.to_thread(system.shutdown, POWER_DELAY_S)
+        if not await asyncio.to_thread(system.shutdown, POWER_DELAY_S):
+            return [Text(REFUSED)]
         return [Text(f"⏻ Shutting down in {POWER_DELAY_S} s. Send \"cancel\" to stop it.")]
 
     add(

@@ -44,4 +44,12 @@ class Choice:
     options: list[tuple[str, str]]
 
 
-Outgoing = Text | Photo | File | Confirm | Choice
+@dataclass(frozen=True)
+class Keyboard:
+    """Text plus a persistent button keyboard under the chat box."""
+
+    body: str
+    buttons: list[list[str]]
+
+
+Outgoing = Text | Photo | File | Confirm | Choice | Keyboard

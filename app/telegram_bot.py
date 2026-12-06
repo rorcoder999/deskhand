@@ -5,17 +5,27 @@ from __future__ import annotations
 import logging
 import time
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, Update
 from telegram.constants import ChatAction, ChatType
-from telegram.error import TelegramError
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
 
-from .messages import Choice, Confirm, File, Incoming, Outgoing, Photo, Text
+from .core import EXPIRED_TEXT
+from .messages import Choice, Confirm, File, Incoming, Keyboard, Outgoing, Photo, Text
 
 logger = logging.getLogger(__name__)
 
 TELEGRAM_LIMIT = 4096
 STRANGER_LOG_EVERY_S = 3600
+ERROR_TEXT = r"⚠️ Something went wrong. Details are in logs\deskhand.log."
+# Shown in Telegram's "/" menu.
+BOT_COMMANDS = [
+    ("start", "Show the buttons and choose Local or API"),
+    ("mode", "Switch between local model and DeepSeek"),
+    ("ask", "Ask DeepSeek just this once"),
+    ("new", "Forget the conversation"),
+    ("help", "List every command"),
+]
 
 
 def is_owner(update, owner_id: int) -> bool:
@@ -55,7 +65,13 @@ async def render(bot, chat_id: int, outputs: list[Outgoing]) -> None:
             for part in split_text(item.body):
                 await bot.send_message(chat_id, part)
         elif isinstance(item, Photo):
-            await bot.send_photo(chat_id, photo=item.data, caption=item.caption or None)
+            try:
+                await bot.send_photo(chat_id, photo=item.data, caption=item.caption or None)
+            except BadRequest:
+                # Photos are capped at 10 MB / odd sizes; a document has no such limit.
+                await bot.send_document(
+                    chat_id, document=item.data, filename="screenshot.png", caption=item.caption or None
+                )
         elif isinstance(item, File):
             with item.path.open("rb") as fh:
                 await bot.send_document(chat_id, document=fh, filename=item.path.name, caption=item.caption or None)
@@ -63,6 +79,10 @@ async def render(bot, chat_id: int, outputs: list[Outgoing]) -> None:
             await bot.send_message(chat_id, item.summary + "?", reply_markup=confirm_keyboard(item.request_id))
         elif isinstance(item, Choice):
             await bot.send_message(chat_id, item.body, reply_markup=choice_keyboard(item.options))
+        elif isinstance(item, Keyboard):
+            markup = ReplyKeyboardMarkup(item.buttons, resize_keyboard=True, is_persistent=True)
+            for part in split_text(item.body):
+                await bot.send_message(chat_id, part, reply_markup=markup)
 
 
 class Handlers:
@@ -98,8 +118,12 @@ class Handlers:
             await context.bot.send_chat_action(chat_id, ChatAction.TYPING)
         except TelegramError:
             pass
-        outputs = await self.core.handle(Incoming("telegram", update.effective_user.id, text))
-        await render(context.bot, chat_id, outputs)
+        try:
+            outputs = await self.core.handle(Incoming("telegram", update.effective_user.id, text))
+            await render(context.bot, chat_id, outputs)
+        except Exception:
+            logger.exception("Failed to handle %r", text[:80])
+            await self._tell(context.bot, chat_id, ERROR_TEXT)
 
     async def on_callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         query = update.callback_query
@@ -114,18 +138,34 @@ class Handlers:
         user_id = update.effective_user.id
         original = getattr(query.message, "text", "") or ""
 
-        if kind in ("ok", "no"):
-            approve = kind == "ok"
-            await self._edit(query, f"{original}\n\n{'✅ Approved' if approve else '✖️ Cancelled'}")
-            outputs = await self.core.confirm(value, user_id, approve)
-        elif kind == "backend":
-            await self._edit(query, f"{original}\n\n→ {'🖥 Local' if value == 'local' else '☁️ API'}")
-            if value == "local":
-                await context.bot.send_message(update.effective_chat.id, "Loading the local model…")
-            outputs = await self.core.set_backend(value)
-        else:
-            return
-        await render(context.bot, update.effective_chat.id, outputs)
+        chat_id = update.effective_chat.id
+        try:
+            if kind in ("ok", "no"):
+                approve = kind == "ok"
+                outputs = await self.core.confirm(value, user_id, approve)
+                expired = bool(outputs) and outputs[0] == Text(EXPIRED_TEXT)
+                status = "⌛ Expired" if expired else ("✅ Approved" if approve else "✖️ Cancelled")
+                await self._edit(query, f"{original}\n\n{status}")
+                if expired:
+                    return
+            elif kind == "backend":
+                await self._edit(query, f"{original}\n\n→ {'🖥 Local' if value == 'local' else '☁️ API'}")
+                if value == "local":
+                    await context.bot.send_message(chat_id, "Loading the local model…")
+                outputs = await self.core.set_backend(value)
+            else:
+                return
+            await render(context.bot, chat_id, outputs)
+        except Exception:
+            logger.exception("Failed to handle button %r", query.data)
+            await self._tell(context.bot, chat_id, ERROR_TEXT)
+
+    @staticmethod
+    async def _tell(bot, chat_id: int, text: str) -> None:
+        try:
+            await bot.send_message(chat_id, text)
+        except TelegramError:
+            logger.exception("Could not send the error notice")
 
     @staticmethod
     async def _edit(query, text: str) -> None:

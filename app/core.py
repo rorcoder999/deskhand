@@ -12,7 +12,7 @@ from .commands import parse_quick
 from .config import Settings
 from .llm import Backend
 from .local_model import LocalModelError
-from .messages import Choice, Confirm, Incoming, Outgoing, Text
+from .messages import Choice, Confirm, Incoming, Keyboard, Outgoing, Text
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,13 @@ Anything else goes to the AI, which can do the same things.
 Risky actions (close, sleep, restart, shutdown, send file, scripts) wait for your ✅."""
 
 BACKEND_LABELS = {"local": "local model", "api": "DeepSeek"}
+EXPIRED_TEXT = "That request already ran or expired."
+# The keyboard under the chat box. Labels must parse as quick commands (or be /commands).
+MAIN_BUTTONS = [
+    ["📸 Screenshot", "📊 Status", "🔒 Lock"],
+    ["🔇 Mute", "⏯ Play/Pause", "🔊 Volume 50"],
+    ["/mode", "/new", "❓ Help"],
+]
 
 
 class Core:
@@ -94,7 +101,7 @@ class Core:
             if quick.action == "help":
                 return [Text(HELP_TEXT)]
             spec = self.registry.get(quick.action)
-            if spec is not None:
+            if spec is not None and spec.quick_ok(quick.args):
                 if spec.tier == "confirm":
                     return [self._propose(spec, quick.args, msg.sender_id)]
                 return await execute(spec, quick.args, self.log)
@@ -104,7 +111,7 @@ class Core:
     async def confirm(self, request_id: str, user_id: int, approve: bool) -> list[Outgoing]:
         pending = self.pending.take(request_id, user_id)
         if pending is None:
-            return [Text("That request already ran or expired.")]
+            return [Text(EXPIRED_TEXT)]
         spec = self.registry.get(pending.action)
         if spec is None:  # pragma: no cover - registry doesn't change at runtime
             return [Text("That action no longer exists.")]
@@ -138,7 +145,7 @@ class Core:
         rest = rest.strip()
 
         if command == "/start":
-            return [Text(HELP_TEXT), self.backend_choice()]
+            return [Keyboard(HELP_TEXT, MAIN_BUTTONS), self.backend_choice()]
         if command == "/help":
             return [Text(HELP_TEXT)]
         if command == "/new":

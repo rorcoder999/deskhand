@@ -25,10 +25,22 @@ from app.commands import QuickCommand, parse_quick
         ("prev", QuickCommand("media", {"key": "prev"})),
         ("previous", QuickCommand("media", {"key": "prev"})),
         ("help", QuickCommand("help", {})),
+        ("📸 Screenshot", QuickCommand("screenshot", {})),
+        ("🔒 Lock", QuickCommand("lock", {})),
     ],
 )
 def test_parses(text, expected):
     assert parse_quick(text) == expected
+
+
+def test_long_open_is_fast():
+    # The old pattern backtracked catastrophically: 400 chars took 20 s.
+    import time
+
+    started = time.perf_counter()
+    assert parse_quick("open " + "a" * 5000 + " b c d e") is None
+    assert parse_quick("open https://" + "x" * 2000 + " in chrome for me") is None
+    assert time.perf_counter() - started < 0.1
 
 
 @pytest.mark.parametrize(
