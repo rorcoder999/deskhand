@@ -1,0 +1,7 @@
+# Scripts Deskhand may run, by name. Each needs a ✅ tap before it runs.
+# Arguments are fixed here; nothing typed in chat is ever passed to a script.
+#
+# Example:
+# backup = ["powershell", "-NoProfile", "-File", "C:\\Users\\me\\scripts\\backup.ps1"]
+
+[scripts]

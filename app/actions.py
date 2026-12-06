@@ -7,18 +7,22 @@ of what Deskhand can do to the laptop. There is deliberately no shell action.
 from __future__ import annotations
 
 import asyncio
+import tomllib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from .apps import AppCatalog
 from .config import Settings
-from .messages import Outgoing, Photo, Text
+from .messages import File, Outgoing, Photo, Text
 from .paths import PathNotAllowed, resolve_allowed
 from .system import System
 
 Tier = Literal["safe", "confirm"]
 MAX_LISTED = 50
+MAX_SEND_BYTES = 50 * 1024 * 1024
+POWER_DELAY_S = 30
 
 
 @dataclass(frozen=True)
@@ -184,4 +188,126 @@ def build_registry(
         list_files,
     )
 
+    async def cancel_shutdown(args: dict) -> list[Outgoing]:
+        await asyncio.to_thread(system.cancel_shutdown)
+        return [Text("Shutdown / restart cancelled.")]
+
+    add("cancel_shutdown", "safe", "Cancel a pending shutdown or restart.", _params(), cancel_shutdown)
+
+    # --- confirm: only run after the owner taps ✅ -----------------------------
+
+    def app_label(args: dict) -> str:
+        entry = catalog.match(_str_arg(args, "name")).entry
+        return entry.name if entry else _str_arg(args, "name")
+
+    async def close_app(args: dict) -> list[Outgoing]:
+        entry = catalog.match(_str_arg(args, "name")).entry
+        if entry is None:
+            return [Text(f'I couldn\'t find an app called "{_str_arg(args, "name")}".')]
+        names = catalog.processes_for(entry)
+        if not names:
+            return [Text(f"I don't know {entry.name}'s process name yet. Add it to apps.toml.")]
+        closed = await asyncio.to_thread(system.close_processes, names)
+        if closed == 0:
+            return [Text(f"{entry.name} isn't running.")]
+        return [Text(f"Closed {entry.name} ({closed} process{'es' if closed != 1 else ''}).")]
+
+    add(
+        "close_app",
+        "confirm",
+        "Close an app on the laptop (unsaved work may be lost).",
+        _params({"name": {"type": "string"}}, ["name"]),
+        close_app,
+        lambda a: f"Close {app_label(a)}",
+    )
+
+    def file_target(args: dict):
+        return resolve_allowed(_str_arg(args, "path"), allowed)
+
+    def send_summary(args: dict) -> str:
+        try:
+            path = file_target(args)
+            return f"Send {path} ({path.stat().st_size / 1024**2:.1f} MB)"
+        except (PathNotAllowed, OSError):
+            return f"Send {_str_arg(args, 'path')}"
+
+    async def send_file(args: dict) -> list[Outgoing]:
+        try:
+            path = file_target(args)
+        except PathNotAllowed:
+            return [Text("That folder isn't allowed.")]
+        if not path.is_file():
+            return [Text("That file doesn't exist.")]
+        if path.stat().st_size > MAX_SEND_BYTES:
+            return [Text("That file is over 50 MB, which is Telegram's limit for bots.")]
+        return [File(path, path.name)]
+
+    add(
+        "send_file",
+        "confirm",
+        "Send a file from an allowed folder to the owner's chat (max 50 MB).",
+        _params({"path": {"type": "string", "description": "File path, e.g. Downloads\\report.pdf"}}, ["path"]),
+        send_file,
+        send_summary,
+    )
+
+    async def sleep(args: dict) -> list[Outgoing]:
+        await asyncio.to_thread(system.sleep)
+        return [Text("😴 Going to sleep. I won't answer until the laptop wakes up.")]
+
+    add("sleep", "confirm", "Put the laptop to sleep.", _params(), sleep, lambda a: "Put the laptop to sleep")
+
+    async def restart(args: dict) -> list[Outgoing]:
+        await asyncio.to_thread(system.restart, POWER_DELAY_S)
+        return [Text(f"🔄 Restarting in {POWER_DELAY_S} s. Send \"cancel\" to stop it.")]
+
+    add(
+        "restart",
+        "confirm",
+        "Restart the laptop.",
+        _params(),
+        restart,
+        lambda a: f"Restart the laptop in {POWER_DELAY_S} s",
+    )
+
+    async def shutdown(args: dict) -> list[Outgoing]:
+        await asyncio.to_thread(system.shutdown, POWER_DELAY_S)
+        return [Text(f"⏻ Shutting down in {POWER_DELAY_S} s. Send \"cancel\" to stop it.")]
+
+    add(
+        "shutdown",
+        "confirm",
+        "Shut down the laptop.",
+        _params(),
+        shutdown,
+        lambda a: f"Shut down the laptop in {POWER_DELAY_S} s",
+    )
+
+    async def run_script(args: dict) -> list[Outgoing]:
+        name = _str_arg(args, "name")
+        argv = scripts.get(name)
+        if not argv:
+            known = ", ".join(scripts) or "none yet"
+            return [Text(f'"{name}" isn\'t in scripts.toml. Known scripts: {known}.')]
+        await asyncio.to_thread(system.run, list(argv))
+        return [Text(f"▶️ Started {name}.")]
+
+    add(
+        "run_script",
+        "confirm",
+        "Run one of the owner's pre-approved scripts by name. Known: "
+        + (", ".join(scripts) or "none"),
+        _params({"name": {"type": "string"}}, ["name"]),
+        run_script,
+        lambda a: f"Run script: {_str_arg(a, 'name')}",
+    )
+
     return reg
+
+
+def load_scripts(path: Path) -> dict[str, list[str]]:
+    """Named scripts from scripts.toml: `[scripts]` name = ["exe", "arg", ...]."""
+    if not path.exists():
+        return {}
+    data = tomllib.loads(path.read_text(encoding="utf-8")).get("scripts", {})
+    return {str(k): [str(x) for x in v] for k, v in data.items() if isinstance(v, list) and v}
