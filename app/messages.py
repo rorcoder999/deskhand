@@ -36,4 +36,12 @@ class Confirm:
     summary: str
 
 
-Outgoing = Text | Photo | File | Confirm
+@dataclass(frozen=True)
+class Choice:
+    """A message with buttons. Each option is (label, value sent back on tap)."""
+
+    body: str
+    options: list[tuple[str, str]]
+
+
+Outgoing = Text | Photo | File | Confirm | Choice
