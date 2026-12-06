@@ -1,0 +1,7 @@
+python-telegram-bot>=22,<23
+openai>=1.59
+python-dotenv>=1.0
+mss>=9
+psutil>=6
+pycaw>=20240316
+comtypes>=1.4
