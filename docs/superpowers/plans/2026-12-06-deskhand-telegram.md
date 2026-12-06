@@ -383,6 +383,24 @@ def test_conversation_trims():
 
 ---
 
+### Task 7b: Local model lifecycle (added mid-build, spec §7a)
+
+**Files:**
+- Create: `app/local_model.py`
+- Modify: `app/llm.py` (local backend also sends `keep_alive: "10m"` in `extra_body`)
+- Test: `tests/test_local_model.py`
+
+**Interfaces:**
+- Produces: `class LocalModel(base_url: str = "http://localhost:11434", model: str, ollama_exe: str = "ollama", http: httpx.AsyncClient | None = None, start_server: Callable[[list[str]], None] | None = None, keep_alive: str = "10m")` with `async is_up() -> bool` (GET `/api/version`), `async ensure_up(timeout_s: float = 20) -> bool` (start `ollama serve` once if down, poll every 0.5 s), `async load() -> float` (POST `/api/generate` `{"model", "keep_alive": "10m"}` with no prompt; returns seconds; raises `LocalModelError` with a user message on failure), `async unload() -> None` (POST `/api/generate` `{"model", "keep_alive": 0}`; ignores connection errors), `async is_loaded() -> bool` (GET `/api/ps`).
+
+- [ ] **Step 1: Failing tests** with `httpx.MockTransport`: `load` posts keep_alive `"10m"`; `unload` posts keep_alive `0`; `unload` when Ollama is down raises nothing; `ensure_up` when down calls `start_server` with `[ollama_exe, "serve"]` exactly once and returns True after the mock starts answering; `ensure_up` returns False if it never answers (timeout 1 s); `is_loaded` true only when `/api/ps` lists the model; local backend `extra_body == {"reasoning_effort": "none", "keep_alive": "10m"}`.
+- [ ] **Step 2: Run** — Expected: FAIL.
+- [ ] **Step 3: Implement.** `start_server` default: `subprocess.Popen` hidden and detached.
+- [ ] **Step 4: Run** — Expected: PASS; live: `python -c` load then `/api/ps` lists the model, unload then it doesn't.
+- [ ] **Step 5: Commit** `feat: load and unload the local model on demand`.
+
+---
+
 ### Task 8: Core
 
 **Files:**
@@ -392,6 +410,7 @@ def test_conversation_trims():
 **Interfaces:**
 - Consumes: everything above.
 - Produces: `class Core(settings, registry, pending, log, backends, run_ai_fn=run_ai)` with `async handle(msg: Incoming) -> list[Outgoing]` and `async confirm(request_id: str, user_id: int, approve: bool) -> list[Outgoing]`; attribute `backend: str` (starts at `settings.default_backend`).
+- Spec §7a additions: `Core` also takes `local_model: LocalModel`; `Outgoing` gains `Choice(body: str, options: list[tuple[str, str]])` (label, value) rendered as buttons; `async set_backend(name) -> list[Outgoing]` — local: `ensure_up` + `load`, reply `"🖥 Local model loaded (3.2 s). It unloads after 10 idle minutes."`, on failure stay on API and say why; api: `unload`, reply `"☁️ Using DeepSeek. Local model unloaded."`; `backend_choice() -> Choice` with options `("🖥 Local", "backend:local")`, `("☁️ API", "backend:api")`. `/start` returns HELP_TEXT plus `backend_choice()`; `/mode local|api` calls `set_backend`.
 - Slash commands handled in `handle`: `/start` and `help` → `HELP_TEXT`; `/new` → clears conversation, `Text("Fresh start.")`; `/mode local|api` → switches, `Text("Default is now local.")`; `/mode` alone shows current; `/ask <text>` → `run_ai` with backend `api` for that message only.
 
 - [ ] **Step 1: Write failing tests**

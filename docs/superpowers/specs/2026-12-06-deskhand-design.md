@@ -205,6 +205,26 @@ pytest, as in the owner's other bots:
   into `deskhand/.env` by the owner or at setup, never into code.
 - When the laptop is locked, `screenshot` shows the lock screen; the reply says so.
 
+## 7a. Change requested during the build (2026-12-06): low RAM, choose backend
+
+The owner asked that the always-running part use very little RAM, that the
+local model only occupy memory when chosen, and that starting the bot offers a
+Local / API choice.
+
+- The resident process is only the Python bot (Telegram polling). Nothing else
+  is loaded until a message needs it.
+- "🟢 Laptop online" and `/start` carry two buttons: **🖥 Local** and **☁️ API**.
+  - **Local:** if Ollama isn't answering, start `ollama serve` hidden; then
+    preload the model with `keep_alive=10m`, so Ollama unloads it after 10 idle
+    minutes. Reply with how long loading took.
+  - **API:** unload the local model (`keep_alive=0`) so it frees RAM/VRAM.
+    Ollama's own server process is left alone.
+- `/mode local|api` does exactly the same as the buttons.
+- `DEFAULT_BACKEND` (until a button is tapped) — owner's `.env` set to `api`,
+  so a fresh boot uses no local-model memory.
+- Every local AI call sends `keep_alive=10m`, so the idle timer restarts on use.
+- A text cannot wake a sleeping or powered-off laptop; this stays a documented limit.
+
 ## 8. Left to the builder
 
 - Confirm `deepseek-v4-flash` returns tool calls with thinking disabled; if it
