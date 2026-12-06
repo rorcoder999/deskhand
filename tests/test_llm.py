@@ -67,7 +67,7 @@ def test_local_backend(backends):
     assert local.base_url == "http://localhost:11434/v1" and local.api_key == "ollama"
     assert local.model == "qwen3.5:4b" and local.label == "local" and local.timeout_s == 60
     # qwen3.5 thinks by default: 24 s+ per reply instead of ~1 s
-    assert local.extra_body == {"reasoning_effort": "none"}
+    assert local.extra_body == {"reasoning_effort": "none", "keep_alive": "10m"}
 
 
 async def test_sends_extra_body_and_tools(backends):

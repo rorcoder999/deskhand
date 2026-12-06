@@ -75,7 +75,8 @@ def backends_from(settings: Settings) -> dict[str, Backend]:
             model=settings.local_model,
             timeout_s=60,
             # Qwen 3.x thinks before answering by default: ~24 s vs ~1 s.
-            extra_body={"reasoning_effort": "none"},
+            # keep_alive restarts Ollama's unload timer on every use (spec §7a).
+            extra_body={"reasoning_effort": "none", "keep_alive": "10m"},
         ),
         "api": Backend(
             name="api",
