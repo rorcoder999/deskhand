@@ -26,4 +26,4 @@ $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" 
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings `
     -Principal $principal -Description 'Deskhand: control this laptop from Telegram' -Force | Out-Null
-Write-Output "Registered $TaskName: starts at logon. Start it now with: Start-ScheduledTask $TaskName"
+Write-Output "Registered ${TaskName}: starts at logon. Start it now with: Start-ScheduledTask $TaskName"
