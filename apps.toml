@@ -1,0 +1,20 @@
+# Extra names for apps, and the process names used by "close <app>".
+# App names on the right must match the Start-menu name exactly.
+
+[aliases]
+"vs code" = "Visual Studio Code"
+"vscode" = "Visual Studio Code"
+"code" = "Visual Studio Code"
+"claude" = "Claude"
+"chrome" = "Google Chrome"
+"browser" = "Google Chrome"
+"whatsapp" = "WhatsApp"
+"files" = "File Explorer"
+"explorer" = "File Explorer"
+
+[processes]
+"Visual Studio Code" = ["Code.exe"]
+"Google Chrome" = ["chrome.exe"]
+"Claude" = ["claude.exe"]
+"WhatsApp" = ["WhatsApp.exe", "WhatsApp.Root.exe"]
+"Notepad" = ["Notepad.exe"]
